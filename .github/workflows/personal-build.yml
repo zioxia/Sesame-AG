@@ -1,0 +1,87 @@
+name: Personal APK Build
+run-name: Sesame-AG 4380-0.2.6 - personal build
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [.github/workflows/personal-build.yml]
+
+permissions:
+  contents: read
+
+env:
+  CI: "true"
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout exact 4380-0.2.6 source
+        uses: actions/checkout@v4
+        with:
+          repository: Sesame-AG/Sesame-AG
+          ref: 15ffee2c75ad5b7ed55084552401b5e37cfd41f4
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Verify source version
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "15ffee2c75ad5b7ed55084552401b5e37cfd41f4"
+          test "$(git rev-list --count HEAD)" = "4380"
+          grep -qx 'appVersion=0.2.6' gradle.properties
+
+      - name: Set up JDK
+        uses: actions/setup-java@v5
+        with:
+          distribution: oracle
+          java-version: "17.0.1"
+          architecture: x64
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: ""
+
+      - name: Install project SDK baseline
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdkmanager --install "platform-tools" "platforms;android-37.0" "build-tools;37.0.0"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Build release APKs with personal debug signing
+        shell: bash
+        run: |
+          set -euo pipefail
+          chmod +x gradlew
+          ./gradlew --no-daemon --stacktrace :app:assembleRelease
+
+      - name: Verify APK signatures and prepare artifacts
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts
+          shopt -s nullglob
+          apks=(app/build/outputs/apk/release/*.apk)
+          test "${#apks[@]}" -gt 0
+          for apk in "${apks[@]}"; do
+            "${ANDROID_HOME}/build-tools/37.0.0/apksigner" verify --verbose --print-certs "$apk"
+            cp "$apk" artifacts/
+          done
+          (cd artifacts && sha256sum -- *.apk > SHA256SUMS)
+          printf '%s\n' 'Personal build of Sesame-AG 4380-0.2.6' 'Source: https://github.com/Sesame-AG/Sesame-AG/tree/15ffee2c75ad5b7ed55084552401b5e37cfd41f4' 'Built from unchanged upstream source using its default debug signing configuration.' 'This is not an official signed release. A different signing certificate cannot update an existing installation in place.' 'Use the universal APK if unsure which ABI to choose.' > artifacts/BUILD-INFO.txt
+          cat artifacts/BUILD-INFO.txt >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload APKs and checksums
+        uses: actions/upload-artifact@v4
+        with:
+          name: Sesame-AG-4380-0.2.6-personal
+          path: artifacts/
+          if-no-files-found: error
+          retention-days: 30
